@@ -20,6 +20,8 @@ export interface ParseContext {
   sections: { id: string; name: string; projectId: string }[];
   /** Project the new task would land in if the text names none. */
   currentProject?: string;
+  /** Leave @words in the title: for text captured from elsewhere. */
+  noLabels?: boolean;
 }
 
 const DOW: Record<string, number> = {
@@ -132,7 +134,7 @@ export function quickAdd(input: string, ctx: ParseContext): Parsed {
   const target = out.project ?? ctx.currentProject;
   out.section = named('/', ctx.sections.filter((s) => s.projectId === target))?.id ?? null;
 
-  for (;;) {
+  for (; !ctx.noLabels;) {
     const before = out.labels.length;
     take(/(?<=\s)@([\p{L}\p{N}_-]+)(?=\s)/u, (m) => Boolean(out.labels.push(m[1])));
     if (out.labels.length === before) break;

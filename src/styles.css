@@ -121,6 +121,7 @@
 .dialog { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; width: 100%; max-width: 560px; max-height: 84vh; overflow: auto; box-shadow: 0 24px 64px rgb(0 0 0 / .4); }
 .dialog.large { max-width: 920px; height: 84vh; }
 .menu { position: fixed; z-index: 60; min-width: 200px; max-height: 70vh; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 5px; box-shadow: 0 16px 40px rgb(0 0 0 / .35); }
+.dialog:focus, .menu:focus { outline: none; }
 .menu-item { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; padding: 7px 9px; border-radius: 6px; font-size: 14px; }
 .menu-item:hover, .menu-item.active { background: var(--wash); }
 .menu-item.danger { color: var(--red); }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { addDays, firstOccurrence, formatDay, nextDow, recurrenceText, weekday } from '../../shared/dates';
-import { byOrder, labelId, move } from '../../shared/ops';
+import { activeProjects, byOrder, labelId, move } from '../../shared/ops';
 import { quickAdd } from '../../shared/quickadd';
 import { INBOX, type Priority, type Task } from '../../shared/types';
 import { act, today, useStore } from '../store/store';
@@ -103,9 +103,8 @@ export function LabelList({ task }: { task: Task }) {
 }
 
 /** Projects in tree order, for pickers and the sidebar. */
-export function projectTree(projects: { id: string; parentId: string | null; order: number; createdAt: number; archived: boolean; name: string }[]) {
+export function projectTree(open: { id: string; parentId: string | null; order: number; createdAt: number; name: string }[]) {
   const out: { id: string; name: string; depth: number }[] = [];
-  const open = projects.filter((p) => !p.archived);
   const ids = new Set(open.map((p) => p.id));
   const seen = new Set<string>();
   const walk = (parent: string | null, depth: number) => {
@@ -124,7 +123,7 @@ export function projectTree(projects: { id: string; parentId: string | null; ord
 export function usePlaces() {
   const s = useStore();
   const sections = s.all('sections').sort(byOrder);
-  return [{ id: INBOX, name: 'Inbox', depth: 0 }, ...projectTree(s.all('projects'))].flatMap((p) => [
+  return [{ id: INBOX, name: 'Inbox', depth: 0 }, ...projectTree(activeProjects(s))].flatMap((p) => [
     { value: `${p.id}|`, label: `${'\u00a0\u00a0'.repeat(p.depth)}${p.name}` },
     ...sections.filter((x) => x.projectId === p.id).map((x) => ({ value: `${p.id}|${x.id}`, label: `${'\u00a0\u00a0'.repeat(p.depth)}${p.name} / ${x.name}` })),
   ]);

@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { LIMITS } from '../../shared/limits';
+import { activeProjects } from '../../shared/ops';
 import { outline, quickAdd } from '../../shared/quickadd';
 import { INBOX, type Priority, type Task } from '../../shared/types';
 import { addTasks } from '../lib/actions';
@@ -26,7 +28,7 @@ function Form({ initial }: { initial: Partial<Task> }) {
   const defaults: Partial<Task> = { ...initial, projectId, sectionId: sectionId || null, priority, due: due || null, description: description.trim() };
   delete defaults.plannedFor;
   const typed = outline(text).length === 1
-    ? quickAdd(text, { today: today(), projects: [{ id: INBOX, name: 'Inbox' }, ...s.all('projects').filter((x) => !x.archived)], sections: s.all('sections'), currentProject: projectId })
+    ? quickAdd(text, { today: today(), projects: [{ id: INBOX, name: 'Inbox' }, ...activeProjects(s)], sections: s.all('sections'), currentProject: projectId })
     : null;
   const shownPlace = typed?.project || typed?.section ? `${typed.project ?? projectId}|${typed.section ?? ''}` : place;
   const later = (typed?.due ?? due) > today();
@@ -45,7 +47,7 @@ function Form({ initial }: { initial: Partial<Task> }) {
       <form className="p-4 flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <QuickInput value={text} onChange={setText} onSubmit={submit} autoFocus label="Task name" placeholder="Draft the intro tomorrow #project p1 ~2" />
         <Understood text={text} defaults={defaults} />
-        <textarea className="field resize-none" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Description (optional)" aria-label="Description" />
+        <textarea className="field resize-none" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Description (optional)" aria-label="Description" maxLength={LIMITS.text} />
         {parent && <p className="text-soft text-sm">Sub-task of {parent.title}</p>}
         <div className="flex flex-wrap gap-2 items-center">
           {!parent && (

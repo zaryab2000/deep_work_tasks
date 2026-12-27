@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { COLLECTIONS, type Collection, type Settings as S } from '../../shared/types';
-import { act, notify, snapshot, useSettings } from '../store/store';
+import { badField } from '../../shared/validate';
+import { act, deviceZone, notify, snapshot, useSettings } from '../store/store';
 import { signIn, signOut, syncNow, useSync } from '../store/sync';
 import { useCycle } from '../lib/bridge';
 import { applyTheme, theme, type Theme } from '../lib/ui';
@@ -38,17 +39,21 @@ export async function importBackup(file: File) {
   const parsed = JSON.parse(await file.text());
   if (parsed?.app !== 'deep-work-tasks' || !parsed.data) throw new Error('That is not a Deep Work Tasks backup.');
   let count = 0;
+  let dropped = 0;
   act('Backup restored', (d) => {
     for (const c of COLLECTIONS) {
       for (const item of Array.isArray(parsed.data[c]) ? parsed.data[c] : []) {
         if (typeof item?.id !== 'string') continue;
         const { id, ...fields } = item;
-        d.put(c as Collection, id, { ...fields, deleted: false });
+        // A field of the wrong type is left out rather than allowed to break the app.
+        const good = Object.entries(fields).filter(([k, v]) => !badField(c as Collection, k, v));
+        dropped += Object.keys(fields).length - good.length;
+        d.put(c as Collection, id, { ...Object.fromEntries(good), deleted: false });
         count++;
       }
     }
   });
-  return count;
+  return { count, dropped };
 }
 
 const bookmarklet = () => `javascript:(()=>{const q=new URLSearchParams({title:document.title,url:location.href,note:String(getSelection())});open('${location.origin}/#/capture?'+q,'_blank','popup,width=420,height=520')})()`;
@@ -108,9 +113,17 @@ export function Settings() {
             <option value={1}>Monday</option><option value={0}>Sunday</option><option value={6}>Saturday</option>
           </select>
         </label>
+        <label className="flex items-center justify-between gap-3 py-1.5"><span>Time zone</span>
+          <select className="field !w-56" value={settings.timeZone || deviceZone()} onChange={(e) => set({ timeZone: e.target.value })}>
+            {[...new Set([settings.timeZone, deviceZone(), ...Intl.supportedValuesOf('timeZone')])].filter(Boolean).map((z) => <option key={z}>{z}</option>)}
+          </select>
+        </label>
+        {settings.timeZone && settings.timeZone !== deviceZone() && (
+          <p className="text-soft text-sm py-1">This device is in {deviceZone()}. “Today” follows the zone above. <button type="button" className="link" onClick={() => set({ timeZone: deviceZone() })}>Use this device's zone</button></p>
+        )}
         {number('Minutes in a cycle', 'cycleMin', 5, 180)}
-        {number('Deep-work hours a week', 'weeklyHours', 1, 100)}
-        {number('Tasks to finish a week', 'weeklyTasks', 1, 500)}
+        {number('Deep-work hours a week (0 for no goal)', 'weeklyHours', 0, 100)}
+        {number('Tasks to finish a week (0 for no goal)', 'weeklyTasks', 0, 500)}
         {number('Sweep tasks untouched for (days)', 'sweepDays', 7, 365)}
       </section>
 
@@ -148,7 +161,10 @@ export function Settings() {
             const f = e.target.files?.[0];
             e.target.value = '';
             if (!f) return;
-            try { notify(`Restored ${await importBackup(f)} items`); } catch (err) { notify((err as Error).message); }
+            try {
+              const { count, dropped } = await importBackup(f);
+              notify(`Restored ${count} items${dropped ? `, leaving out ${dropped} unreadable fields` : ''}`);
+            } catch (err) { notify((err as Error).message); }
           }} />
         </div>
         <p className="text-soft text-sm mt-2">A single project can be exported as CSV from its menu.</p>

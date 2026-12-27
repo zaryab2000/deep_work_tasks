@@ -34,6 +34,11 @@ npm run local -- --lan
 - **Today** is a plan you pick, sized in cycles, with dated tasks listed separately.
 - **Projects** as list or board, sections, sub-tasks to five levels, drag to reorder.
 - **Upcoming, Filters and labels, Search** (`Ctrl K`), recurring dates, deadlines, priorities.
+  Filters accept names such as `#AI R&D`; quote a search that contains operators: `search: "a & b"`.
+- **Time zone**: Settings has one zone for the app, the server and Claude. It is recorded from your first
+  signed-in device. Before that the server uses UTC, so sign in once before using a shortcut or Claude.
+- **Link titles**: to stop links that point at private addresses, the server first looks the host name up
+  with Cloudflare DNS over HTTPS. If that lookup is unreachable, the task keeps the bare address.
 - **Log**: deep-work hours and finished tasks against weekly targets.
 - **Someday** and a **weekly sweep** for old tasks.
 - **Capture**: right-click through Deep Cycle, a bookmarklet, or an iOS Shortcut.

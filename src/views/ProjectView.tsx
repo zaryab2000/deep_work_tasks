@@ -24,7 +24,7 @@ export const PROJECT_COLORS: Record<string, string> = {
 export function exportCsv(projectId: string, name: string) {
   const cell = (v: unknown) => {
     let text = String(v ?? '');
-    if (/^[=+\-@]/.test(text)) text = `'${text}`; // spreadsheets must not run it as a formula
+    if (/^(?:\s*[=+\-@]|[\t\r])/.test(text)) text = `'${text}`; // spreadsheets must not run it as a formula
     return `"${text.replace(/"/g, '""')}"`;
   };
   const rows = [['task', 'description', 'section', 'priority', 'date', 'deadline', 'labels', 'completed']];
@@ -52,8 +52,10 @@ function rowsFor(tasks: Task[], sectionId: string | null, showDone: boolean): { 
   const walk = (parentId: string | null, depth: number) => {
     const kids = here.filter((t) => (t.parentId && ids.has(t.parentId) ? t.parentId : null) === parentId).sort(byOrder);
     for (const task of kids) {
-      if (seen.has(task.id) || (task.completedAt && !showDone)) continue;
+      if (seen.has(task.id)) continue;
       seen.add(task.id);
+      // A finished task may be hidden, but anything still open under it is not.
+      if (task.completedAt && !showDone) { walk(task.id, depth); continue; }
       out.push({ task, row: { id: task.id, depth, sectionId, parentId: task.parentId, order: task.order } });
       if (!task.collapsed) walk(task.id, depth + 1);
     }
@@ -151,6 +153,16 @@ export function ProjectView({ projectId }: { projectId: string }) {
     if (!over) return;
     const id = String(active.id);
     const overId = String(over.id);
+    if (id.startsWith('section:')) {
+      // The heading takes the place of the section it is dropped on, or of the one holding that task.
+      const from = sections.findIndex((x) => `section:${x.id}` === id);
+      const target = rows.find((r) => r.id === overId);
+      const to = target?.sectionId ? sections.findIndex((x) => x.id === target.sectionId) : 0;
+      if (from < 0 || to < 0 || from === to) return;
+      const rest = sections.filter((_, i) => i !== from);
+      act('Section moved', (d) => d.put('sections', sections[from].id, { order: orderAt(rest, to) }));
+      return;
+    }
     if (view === 'board') {
       const column = overId.startsWith('column:') ? overId.slice(7) || null : s.get('tasks', overId)?.sectionId ?? null;
       const list = tasks.filter((t) => t.sectionId === column && !t.parentId && t.id !== id && (!t.completedAt || showDone || sections.find((x) => x.id === column)?.marksDone)).sort(byOrder);

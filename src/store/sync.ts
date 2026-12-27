@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
-import type { Change } from '../../shared/types';
+import type { Change, Collection } from '../../shared/types';
 import type { Db } from './db';
-import { flush, onWrite, receive } from './store';
+import { flush, notify, onWrite, receive, recordOf, setServerTime, wallClock } from './store';
 
 export type SyncState = 'checking' | 'signed-out' | 'syncing' | 'synced' | 'offline' | 'error' | 'no-server';
 export interface SyncStatus { state: SyncState; at: number; message: string }
@@ -34,18 +34,64 @@ export async function api<T = unknown>(path: string, body?: unknown): Promise<T>
 }
 
 const BATCH = 100;
+const REQUEST_CHARS = 1_000_000; // well inside the server's limit, even for non-Latin text
+
+/** A record the server refused. It stays on this device and is offered again once edited. */
+interface Stuck { c: Collection; id: string; stamp: number; reason: string }
+
+const latest = (rec: Change) => Math.max(0, ...Object.values(rec.t));
+const keyOf = (x: { c: string; id: string }) => `${x.c}/${x.id}`;
+
+interface SyncReply { cursor: number; changes: Change[]; more: boolean; serverId: string; now?: number; canonical?: Change[]; rejected?: { index: number; reason: string }[] }
 
 async function exchange() {
   await flush();
   for (let round = 0; round < 500; round++) {
-    const { keys, changes } = await db.outbox(BATCH);
+    const queued = await db.outbox(BATCH);
+    let stuck = (await db.getMeta<Stuck[]>('stuck')) ?? [];
+    let size = 0;
+    let take = 0;
+    while (take < queued.changes.length && (take === 0 || size + JSON.stringify(queued.changes[take]).length <= REQUEST_CHARS)) {
+      size += JSON.stringify(queued.changes[take++]).length;
+    }
+    const keys = queued.keys.slice(0, take);
+    const changes = queued.changes.slice(0, take);
+    // Offer a refused record again, whole, if it has been edited since.
+    const offered = new Set<string>();
+    if (round === 0) {
+      for (const x of stuck) {
+        const rec = recordOf(x.c, x.id);
+        if (rec && latest(rec) > x.stamp && changes.length < BATCH * 2 && size + JSON.stringify(rec).length <= REQUEST_CHARS) {
+          size += JSON.stringify(rec).length;
+          changes.push(rec);
+          offered.add(keyOf(x));
+        }
+      }
+    }
     const cursor = (await db.getMeta<number>('cursor')) ?? 0;
-    const res = await api<{ cursor: number; changes: Change[]; more: boolean; serverId: string }>('/api/sync', { cursor, changes });
-    await receive(res.changes);
+    const asked = Date.now();
+    const res = await api<SyncReply>('/api/sync', { cursor, changes, now: wallClock() });
+    if (res.now) await setServerTime(res.now - (asked + Date.now()) / 2);
+    await receive(res.changes, res.canonical ?? [], keys);
+
+    const refused = new Map((res.rejected ?? []).map((r) => [r.index, r.reason]));
+    // Only accepting the whole record proves that nothing of it is missing on the server.
+    const stillStuck = stuck.filter((x) => !offered.has(keyOf(x)));
+    changes.forEach((change, i) => {
+      const reason = refused.get(i);
+      if (!reason || stillStuck.some((x) => keyOf(x) === keyOf(change))) return;
+      const rec = recordOf(change.c, change.id);
+      stillStuck.push({ c: change.c, id: change.id, stamp: rec ? latest(rec) : latest(change), reason });
+      if (!stuck.some((x) => keyOf(x) === keyOf(change))) notify(`One item could not sync (${reason}). It is still saved on this device.`);
+    });
+    stuck = stillStuck;
+    await db.setMeta('stuck', stuck);
     await db.drop(keys);
+
     if ((await db.getMeta('serverId')) !== res.serverId) {
       // A new or emptied server: send it everything this device holds, and read it from the start.
       await db.setMeta('serverId', res.serverId);
+      await db.setMeta('stuck', []);
       await db.requeueAll();
       continue;
     }
@@ -53,6 +99,9 @@ async function exchange() {
     if (!res.more && !(await db.outboxCount())) return;
   }
 }
+
+const syncedListeners = new Set<() => void>();
+export const onSynced = (l: () => void) => { syncedListeners.add(l); };
 
 export function syncNow(): Promise<void> {
   if (status.state === 'signed-out' || status.state === 'no-server') return Promise.resolve();
@@ -69,7 +118,10 @@ export function syncNow(): Promise<void> {
         if (navigator.locks) await navigator.locks.request('dwt-sync', exchange);
         else await exchange();
       } while (again);
-      set('synced');
+      const stuck = (await db.getMeta<Stuck[]>('stuck')) ?? [];
+      if (stuck.length) set('error', `${stuck.length} ${stuck.length === 1 ? 'item' : 'items'} could not sync (${stuck[0].reason}). Shorten or fix, and it will be sent.`);
+      else set('synced');
+      syncedListeners.forEach((l) => l());
     } catch (e) {
       const err = e as Error & { status?: number };
       if (err.status === 401) set('signed-out');

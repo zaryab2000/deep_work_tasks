@@ -77,5 +77,7 @@ export async function login(request: Request, env: Env, key: unknown) {
     ]);
     throw new HttpError(401, 'That key does not match.');
   }
+  // A correct key clears your own earlier typos, so they do not count against you later.
+  await env.DB.prepare('DELETE FROM login_attempts WHERE ip = ?1').bind(ip).run();
   return sessionCookie(request, env.APP_KEY);
 }

@@ -31,11 +31,12 @@ export function addTasks(text: string, defaults: Partial<Task>, position: 'top' 
   const ids = act('', (d, c) => {
     const added = addFromText(d, c, text, defaults, position);
     if (extra) {
-      added.forEach((id) => {
+      added.forEach((id, i) => {
         // Typing "tomorrow" while looking at Today should not put the task in today's plan.
         const due = d.get('tasks', id)?.due;
         if (!insist && extra.plannedFor && due && due > extra.plannedFor) return;
-        updateTask(d, c, id, extra);
+        // Planned together, kept in the order typed.
+        updateTask(d, c, id, extra.planOrder === undefined ? extra : { ...extra, planOrder: extra.planOrder + i });
       });
     }
     return added;

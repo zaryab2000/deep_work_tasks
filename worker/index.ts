@@ -1,16 +1,24 @@
 import { addFromText, createTask } from '../shared/ops';
+import type { Change } from '../shared/types';
 import { clearCookie, guardPost, hasBearer, login, MIN_KEY, session, sessionCookie, usable } from './auth';
-import { applyChanges, changesSince, edit, isChange, meta } from './data';
+import { applyChanges, changesSince, edit, meta, rejection } from './data';
 import { HttpError, json, readJson, type Env } from './env';
 import { mcp } from './mcp';
 import { pageTitle, publicUrl, tidy } from './title';
 
 const MAX_CHANGES = 200;
 
+/** A request body that must be a JSON object, not null, a list or a bare value. */
+async function readObject(request: Request, limit?: number): Promise<Record<string, unknown>> {
+  const body = await readJson(request, limit);
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new HttpError(400, 'Body must be a JSON object.');
+  return body as Record<string, unknown>;
+}
+
 /** Adds one item to the Inbox from a share sheet or shortcut. */
 async function capture(request: Request, env: Env) {
-  const body = (await readJson(request, 100_000)) as Record<string, unknown>;
-  const field = (k: string, max: number) => (typeof body?.[k] === 'string' ? (body[k] as string).slice(0, max).trim() : '');
+  const body = await readObject(request, 100_000);
+  const field = (k: string, max: number) => (typeof body[k] === 'string' ? (body[k] as string).slice(0, max).trim() : '');
   let url = field('url', 2000);
   let text = field('text', 4000) || field('title', 500);
   // Share sheets often put the link inside the text.
@@ -27,7 +35,7 @@ async function capture(request: Request, env: Env) {
   const title = url ? tidy(text) || (publicUrl(url) ? await pageTitle(url) : '') || url : '';
   const ids = await edit(env.DB, (d, ctx) => (url
     ? [createTask(d, ctx, { title: title === url ? url : `[${title}](${url.replace(/\)/g, '%29').replace(/\s/g, '%20')})`, description: note }, 'top')]
-    : addFromText(d, ctx, text.replace(/\n+/g, ' '), { description: note }, 'top')), ['tasks', 'projects', 'sections', 'labels']);
+    : addFromText(d, ctx, text.replace(/\n+/g, ' '), { description: note }, 'top', true)), ['tasks', 'projects', 'sections', 'labels']);
   return json({ ok: true, added: ids.length, title: url ? title : text });
 }
 
@@ -48,7 +56,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
 
   guardPost(request);
   if (path === '/api/login') {
-    const { key } = (await readJson(request, 2000)) as { key?: unknown };
+    const { key } = await readObject(request, 2000);
     return json({ ok: true }, 200, { 'set-cookie': await login(request, env, key) });
   }
   if (path === '/api/logout') return json({ ok: true }, 200, { 'set-cookie': clearCookie(request) });
@@ -56,17 +64,23 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (!(await session(request, env))) throw new HttpError(401, 'Sign in first.');
 
   if (path === '/api/sync') {
-    const body = (await readJson(request)) as { cursor?: unknown; changes?: unknown };
-    const changes = Array.isArray(body?.changes) ? body.changes : [];
+    const body = await readObject(request);
+    const changes = Array.isArray(body.changes) ? body.changes : [];
     if (changes.length > MAX_CHANGES) throw new HttpError(413, `Send at most ${MAX_CHANGES} changes at once.`);
-    // An item that cannot be read is skipped, so it never blocks the ones behind it.
-    await applyChanges(env.DB, changes.filter(isChange));
-    const cursor = Number.isSafeInteger(body?.cursor) && (body.cursor as number) > 0 ? (body.cursor as number) : 0;
+    // An item that cannot be stored never blocks the ones behind it, and the device is told.
+    const rejected: { index: number; reason: string }[] = [];
+    const good = changes.filter((change, index): change is Change => {
+      const reason = rejection(change);
+      if (reason) rejected.push({ index, reason });
+      return !reason;
+    });
+    const canonical = await applyChanges(env.DB, good, body.now);
+    const cursor = Number.isSafeInteger(body.cursor) && (body.cursor as number) > 0 ? (body.cursor as number) : 0;
     const [page, { serverId }] = [await changesSince(env.DB, cursor), await meta(env.DB)];
-    return json({ ...page, serverId });
+    return json({ ...page, serverId, canonical, rejected, now: Date.now() });
   }
   if (path === '/api/title') {
-    const { url } = (await readJson(request, 5000)) as { url?: unknown };
+    const { url } = await readObject(request, 5000);
     return json({ title: typeof url === 'string' ? await pageTitle(url) : '' });
   }
   if (path === '/api/capture') return capture(request, env);
@@ -77,7 +91,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
     try {
-      if (pathname === '/mcp') return await mcp(request, env);
+      if (pathname === '/mcp' || pathname === '/mcp/') return await mcp(request, env);
       if (pathname.startsWith('/api/')) return await api(request, env, pathname);
       // Without this, the app's own page would answer and confuse sign-in discovery.
       if (pathname.startsWith('/.well-known/')) return json({ error: 'Not found.' }, 404);

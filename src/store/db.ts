@@ -45,6 +45,11 @@ export async function openDb(name = 'deep-work-tasks') {
       const [keys, changes] = await Promise.all([value(store.getAllKeys(null, limit)), value(store.getAll(null, limit))]);
       return { keys, changes };
     },
+    async pending(): Promise<{ keys: IDBValidKey[]; changes: Change[] }> {
+      const store = db.transaction('outbox').objectStore('outbox');
+      const [keys, changes] = await Promise.all([value(store.getAllKeys()), value(store.getAll())]);
+      return { keys, changes };
+    },
     async outboxCount() {
       return value(db.transaction('outbox').objectStore('outbox').count());
     },

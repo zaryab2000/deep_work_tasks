@@ -79,6 +79,22 @@ try {
   const page = await fetch(`${APP}/`);
   assert.match(page.headers.get('content-security-policy'), /default-src 'self'/);
 
+  say('API: clock skew, bad input and large bodies');
+  const sync = async (changes, more = {}) => (await post('/api/sync', { cursor: 0, changes, ...more }, { cookie })).json();
+  const yearAhead = Date.now() + 365 * 86_400_000;
+  const skewed = await sync([{ c: 'labels', id: 'skew', f: { name: 'from-the-future' }, t: { name: yearAhead } }]);
+  assert.ok(skewed.canonical[0].t.name <= Date.now(), 'a stamp from the future is brought back to now');
+  assert.ok(Math.abs(skewed.now - Date.now()) < 10_000);
+  const later = await sync([{ c: 'labels', id: 'skew', f: { name: 'normal-edit' }, t: { name: Date.now() + 5 } }], { now: Date.now() });
+  assert.equal(later.changes.find((c) => c.id === 'skew').f.name, 'normal-edit', 'a later edit wins');
+  const refused = await sync([{ c: 'tasks', id: 'bad', f: { title: 7 }, t: { title: Date.now() } }, { c: 'labels', id: 'fine', f: { name: 'fine' }, t: { name: Date.now() } }]);
+  assert.deepEqual(refused.rejected, [{ index: 0, reason: 'bad field "title"' }]);
+  assert.ok(refused.changes.some((c) => c.id === 'fine'), 'the good item beside it is stored');
+  await sync([{ c: 'labels', id: 'skew', f: { deleted: true }, t: { deleted: Date.now() } }, { c: 'labels', id: 'fine', f: { deleted: true }, t: { deleted: Date.now() } }]);
+  assert.equal((await post('/api/sync', null, { cookie })).status, 400);
+  assert.equal((await post('/api/sync', { cursor: 0, changes: [], pad: 'x'.repeat(4_100_000) }, { cookie })).status, 413);
+  assert.equal((await post('/mcp/', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).status, 401);
+
   say('Capture from a share sheet');
   const captured = await (await post('/api/capture', { text: 'Buy a standing desk p2' }, { authorization: `Bearer ${keys.CAPTURE_KEY}` })).json();
   assert.equal(captured.added, 1);
@@ -412,6 +428,76 @@ try {
     await until('capture collected by the small window', async () => (await get('captures'))?.length === 0, 20_000);
     await until('window closed', () => win.isClosed());
   }
+
+  say('Review fixes: Escape, focus, section order, cycles, time zone');
+  await go('/inbox');
+  await rowOf(d, 'standing desk').getByText('standing desk').click();
+  const title = () => panel.getByRole('button', { name: 'Edit task name' }).innerText();
+  for (const [field, box] of [['Edit task name', 'task name'], ['Edit description', 'description']]) {
+    const was = await panel.getByRole('button', { name: field }).innerText();
+    await panel.getByRole('button', { name: field }).click();
+    await panel.getByRole('textbox', { name: box }).fill('thrown away');
+    await d.keyboard.press('Escape');
+    assert.equal(await panel.getByRole('button', { name: field }).innerText(), was, `Escape cancels the ${box}`);
+  }
+  assert.match(await title(), /standing desk/);
+  await panel.getByRole('textbox', { name: 'Add a comment' }).fill('to edit');
+  await panel.getByRole('button', { name: 'Comment' }).click();
+  await panel.getByRole('button', { name: 'Edit comment' }).click();
+  await panel.getByRole('textbox', { name: 'comment', exact: true }).fill('thrown away');
+  await d.keyboard.press('Escape');
+  await panel.getByText('to edit').waitFor();
+  assert.equal(await panel.getByText('thrown away').count(), 0);
+  for (const name of [/^Date:/, /^Deadline:/, /^Priority:/, /^Labels:/]) await panel.getByRole('button', { name }).waitFor();
+  const inside = (selector) => d.evaluate((s) => Boolean([...document.querySelectorAll(s)].at(-1)?.contains(document.activeElement)), selector);
+  for (let i = 0; i < 30; i++) {
+    await d.keyboard.press(i % 7 === 6 ? 'Shift+Tab' : 'Tab');
+    assert.ok(await inside('[role=dialog]'), `Tab ${i} stays in the dialog`);
+  }
+  await panel.getByRole('button', { name: /^Priority:/ }).click();
+  for (let i = 0; i < 8; i++) {
+    await d.keyboard.press('Tab');
+    assert.ok(await inside('.menu'), 'Tab stays in the menu');
+  }
+  await d.keyboard.press('Escape');
+  assert.match(await d.evaluate(() => document.activeElement.getAttribute('aria-label')), /^Priority:/, 'focus returns to what opened the menu');
+  await d.keyboard.press('Escape');
+  await panel.waitFor({ state: 'detached' });
+
+  await go(projectUrl);
+  await d.getByRole('button', { name: 'Project options' }).click();
+  await d.getByRole('menuitem', { name: 'List' }).click();
+  const headings = () => main.locator('h3').allInnerTexts().then((t) => t.map((x) => x.split('\n')[0].trim()).filter((x) => /^(Ideas|Doing)/.test(x)).map((x) => x.split(' ')[0]));
+  assert.deepEqual(await headings(), ['Ideas', 'Doing']);
+  await drag(main.locator('h3', { hasText: 'Doing' }), main.locator('h3', { hasText: 'Ideas' }), -4);
+  await until('sections swapped', async () => (await headings())[0] === 'Doing');
+  await synced(d);
+  await d.reload();
+  await until('order kept', async () => (await headings())[0] === 'Doing');
+
+  await go('/today');
+  await d.getByRole('button', { name: /Pick tasks|Plan the day|Plan/ }).first().click();
+  const cycles = d.getByRole('dialog', { name: 'Plan your day' }).locator('select').first();
+  assert.equal(await cycles.locator('option').count(), 21, '0 to 20 cycles');
+  await d.keyboard.press('Escape');
+  await go('/settings');
+  await main.getByLabel('Time zone').waitFor();
+
+  say('Review fixes: a device whose clock is two days slow');
+  const slow = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await slow.addInitScript(() => { const real = Date.now.bind(Date); Date.now = () => real() - 2 * 86_400_000; });
+  const sl = await slow.newPage();
+  watch(sl, 'slow clock');
+  await signIn(sl);
+  await sl.goto(`${APP}/#/inbox`);
+  await rowOf(sl, 'standing desk').getByText('standing desk').click();
+  const slowPanel = sl.getByRole('dialog', { name: 'Task' });
+  await slowPanel.getByRole('button', { name: 'Edit task name' }).click();
+  await slowPanel.getByRole('textbox', { name: 'task name' }).fill('Renamed by the slow device');
+  await slowPanel.getByRole('textbox', { name: 'task name' }).press('Enter');
+  await synced(sl);
+  await until('the slow device wins', async () => /Renamed by the slow device/.test(await call('list_tasks', { filter: 'search: slow device' })));
+  await slow.close();
 
   say('Sign out');
   await go('/settings');

@@ -1,7 +1,7 @@
 import { forwardRef, type CSSProperties, type HTMLAttributes } from 'react';
 import { formatDay, recurrenceText } from '../../shared/dates';
 import { descendants, indent, outdent } from '../../shared/ops';
-import { focusOf } from '../../shared/select';
+import { focusOf, occurrenceSessions } from '../../shared/select';
 import type { Task } from '../../shared/types';
 import { act, snapshot, today, useStore } from '../store/store';
 import { confirmDelete, copyTask, deleteTask, patchTask, toggleDone, togglePlan } from '../lib/actions';
@@ -27,7 +27,7 @@ export function taskMenu(task: Task): (MenuItem | null)[] {
   return [
     { label: 'Open', icon: <Icon name="open" size={16} />, hint: 'Enter', onSelect: () => openTask(task.id) },
     { label: task.plannedFor === today() ? 'Remove from Today' : 'Plan for Today', icon: <Icon name="today" size={16} />, hint: 'P', onSelect: () => togglePlan(task) },
-    { label: 'Focus with Deep Cycle', icon: <Icon name="focus" size={16} />, onSelect: () => focusOn(task) },
+    task.completedAt ? null : { label: 'Focus with Deep Cycle', icon: <Icon name="focus" size={16} />, onSelect: () => focusOn(task) },
     null,
     { label: 'Date', icon: <Icon name="calendar" size={16} />, hint: 'T', onSelect: pick('date') },
     { label: 'Deadline', icon: <Icon name="flag" size={16} />, hint: 'D', onSelect: pick('deadline') },
@@ -67,7 +67,7 @@ export const TaskRow = forwardRef<HTMLDivElement, RowProps>(function TaskRow(
   const kids = descendants(s, task.id);
   const doneKids = kids.filter((k) => k.completedAt).length;
   const comments = s.all('comments').filter((c) => c.taskId === task.id).length;
-  const focus = focusOf(s.all('sessions').filter((x) => x.taskId === task.id));
+  const focus = focusOf(occurrenceSessions(s, task));
   const project = showProject ? s.get('projects', task.projectId) : undefined;
   const parent = showProject && task.parentId ? s.get('tasks', task.parentId) : undefined;
   const labels = task.labels.map((id) => s.get('labels', id)).filter((l) => l !== undefined);

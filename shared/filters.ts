@@ -3,14 +3,78 @@ import { plain, parseDate } from './quickadd';
 import type { Snapshot } from './snapshot';
 import type { Task } from './types';
 
+type Names = Record<'#' | '/' | '@', string[]>;
+
+const OPERATORS = '&|()';
+
+/** Splits a filter into operators ("&", "|", "!", "(", ")") and terms. */
+function tokenize(query: string, names: Names): (string | { term: string })[] {
+  const out: (string | { term: string })[] = [];
+  const known = (Object.keys(names) as (keyof Names)[]).reduce((all, key) => {
+    all[key] = names[key].map(plain).filter(Boolean).sort((a, b) => b.length - a.length);
+    return all;
+  }, {} as Names);
+
+  /** How far an existing name reaches from `at`, so that its own & or ( is not read as an operator. */
+  const nameEnd = (at: number) => {
+    const sign = query[at] as keyof Names;
+    let from = at + 1;
+    if (sign === '#' && query[from] === '#') from++;
+    for (const name of known[sign]) {
+      for (let end = from + name.length; end <= query.length; end++) {
+        const piece = plain(query.slice(from, end));
+        if (piece.length > name.length) break;
+        if (piece === name && /^\s*($|[&|)])/.test(query.slice(end))) return end;
+      }
+    }
+    return at;
+  };
+
+  let i = 0;
+  while (i < query.length) {
+    const ch = query[i];
+    if (/\s/.test(ch)) { i++; continue; }
+    if (OPERATORS.includes(ch) || ch === '!') { out.push(ch); i++; continue; }
+
+    let term = '';
+    if (ch === '#' || ch === '/' || ch === '@') {
+      const end = nameEnd(i);
+      if (end > i) { term = query.slice(i, end); i = end; }
+    }
+    const search = /^search:/i.test(query.slice(i, i + 7));
+    let depth = 0;
+    let quoted = false;
+    for (; i < query.length; i++) {
+      const c = query[i];
+      if (c === '\\' && i + 1 < query.length) { term += query[++i]; continue; }
+      if (search && c === '"') quoted = !quoted;
+      if (!quoted) {
+        if (c === '&' || c === '|') break;
+        // In a search, brackets that open and close inside the words belong to the words.
+        if (c === '(') { if (!search) break; depth++; }
+        if (c === ')') { if (!depth) break; depth--; }
+      }
+      term += c;
+    }
+    out.push({ term: term.trim() });
+  }
+  return out;
+}
+
 /**
  * The part of Todoist's filter language that makes sense for one person:
  * & | ! ( )  today tomorrow overdue  no date  no deadline  recurring  subtask  someday
  * 7 days  p1..p4  @label  no labels  #Project  ##Project  /Section  search: words
  * date: / date before: / date after: / deadline: / created before: -30 days
+ * Names may contain & | ( ) !  ("#AI R&D"). search: "a & b" looks for text with operators in it,
+ * and a backslash makes the next character plain.
  */
-export function compileFilter(query: string, s: Snapshot, today: string): (t: Task) => boolean {
-  const tokens = query.split(/([&|()]|!(?!=))/).map((x) => x.trim()).filter(Boolean);
+export function compileFilter(query: string, s: Snapshot, today: string, timeZone?: string): (t: Task) => boolean {
+  const tokens = tokenize(query, {
+    '#': ['inbox', ...s.all('projects').map((p) => p.name)],
+    '/': s.all('sections').map((x) => x.name),
+    '@': s.all('labels').map((l) => l.name),
+  });
   let i = 0;
   type Test = (t: Task) => boolean;
 
@@ -44,7 +108,8 @@ export function compileFilter(query: string, s: Snapshot, today: string): (t: Ta
       if (tokens[i++] !== ')') throw new Error('A bracket is not closed.');
       return inner;
     }
-    return term(token);
+    if (typeof token !== 'object') throw new Error(`Unexpected "${token}".`);
+    return term(token.term);
   };
 
   const day = (text: string) => {
@@ -75,7 +140,7 @@ export function compileFilter(query: string, s: Snapshot, today: string): (t: Ta
     if (m) {
       const [, field, how, value] = m;
       const target = day(value);
-      const read = (t: Task) => (field === 'date' ? t.due : field === 'deadline' ? t.deadline : dayKey(t.createdAt));
+      const read = (t: Task) => (field === 'date' ? t.due : field === 'deadline' ? t.deadline : dayKey(t.createdAt, timeZone));
       return (t) => {
         const v = read(t);
         if (!v) return false;
@@ -84,7 +149,8 @@ export function compileFilter(query: string, s: Snapshot, today: string): (t: Ta
     }
     m = q.match(/^search:\s*(.+)$/);
     if (m) {
-      const words = m[1].split(/\s+/);
+      const quoted = m[1].match(/^"(.*)"$/)?.[1];
+      const words = quoted !== undefined ? [quoted] : m[1].split(/\s+/);
       return (t) => words.every((w) => `${t.title} ${t.description}`.toLowerCase().includes(w));
     }
     if (q.startsWith('@')) {
@@ -112,6 +178,7 @@ export function compileFilter(query: string, s: Snapshot, today: string): (t: Ta
   };
 
   const test = or();
-  if (i < tokens.length) throw new Error(`Unexpected "${tokens[i]}".`);
+  const left = tokens[i];
+  if (left !== undefined) throw new Error(`Unexpected "${typeof left === 'object' ? left.term : left}".`);
   return test;
 }

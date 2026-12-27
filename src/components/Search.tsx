@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { activeProjects, archivedProjectIds } from '../../shared/ops';
 import { plain } from '../../shared/quickadd';
 import { undo, useStore } from '../store/store';
 import { go, openTask } from '../lib/router';
@@ -31,12 +32,13 @@ function Body() {
     nav('Today', '/today', 'today', 'G T'), nav('Inbox', '/inbox', 'inbox', 'G I'), nav('Upcoming', '/upcoming', 'upcoming', 'G U'),
     nav('Filters and labels', '/filters', 'filter', 'G V'), nav('Log', '/log', 'log', 'G L'), nav('Someday', '/someday', 'someday'), nav('Settings', '/settings', 'settings'),
   ];
-  const projects: Result[] = s.all('projects').filter((p) => !p.archived).map((p) => ({ key: p.id, group: 'Projects', label: p.name, icon: 'inbox', run: () => go(`/project/${p.id}`) }));
+  const hidden = archivedProjectIds(s);
+  const projects: Result[] = activeProjects(s).map((p) => ({ key: p.id, group: 'Projects', label: p.name, icon: 'inbox', run: () => go(`/project/${p.id}`) }));
   const labels: Result[] = s.all('labels').map((l) => ({ key: l.id, group: 'Labels', label: `@${l.name}`, icon: 'tag', run: () => go(`/label/${l.id}`) }));
   const words = q.split(' ');
   const hit = (value: string) => words.every((w) => value.toLowerCase().includes(w));
   const tasks: Result[] = !q ? [] : s.all('tasks')
-    .filter((t) => hit(`${t.title} ${t.description}`))
+    .filter((t) => !hidden.has(t.projectId) && hit(`${t.title} ${t.description}`))
     .sort((a, b) => Number(Boolean(a.completedAt)) - Number(Boolean(b.completedAt)) || Number(hit(b.title)) - Number(hit(a.title)) || b.touchedAt - a.touchedAt)
     .slice(0, 25)
     .map((t) => ({ key: t.id, group: 'Tasks', label: t.title, icon: t.completedAt ? 'check' : 'focus', hint: s.get('projects', t.projectId)?.name ?? 'Inbox', run: () => openTask(t.id) }));

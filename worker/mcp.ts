@@ -1,11 +1,12 @@
 /** The Claude connector: a small, stateless MCP server. It can read and edit tasks, never delete them. */
-import { formatDay, recurrenceText, addDays, dayKey, weekStartOf } from '../shared/dates';
-import { addFromText, createTask, descendants, labelId, move, planTask, setDone, updateTask, byOrder, type Ctx } from '../shared/ops';
+import { recurrenceText, addDays, dayKey, weekStartOf, weekday, DAY_NAMES } from '../shared/dates';
+import { activeProjects, addFromText, createTask, descendants, labelId, move, planTask, setDone, updateTask, byOrder, type Ctx } from '../shared/ops';
 import { parseDate, plain, quickAdd } from '../shared/quickadd';
 import { compileFilter } from '../shared/filters';
 import { settingsOf, type Draft, type Snapshot } from '../shared/snapshot';
-import { duration, focusOf, openTasks, byDue, rangeReport, sessionsByTask, todayLists } from '../shared/select';
+import { duration, focusOf, openTasks, byDue, rangeReport, occurrenceSessions, todayLists } from '../shared/select';
 import { newId } from '../shared/merge';
+import { LIMITS, MAX_CYCLES } from '../shared/limits';
 import { INBOX, type Priority, type Task } from '../shared/types';
 import { context, edit, load } from './data';
 import { hasBearer } from './auth';
@@ -48,7 +49,7 @@ const projectName = (s: Snapshot, id: string) => (id === INBOX ? 'Inbox' : s.get
 
 function findProject(s: Snapshot, name: string) {
   if (plain(name) === 'inbox') return INBOX;
-  const all = s.all('projects').filter((p) => !p.archived);
+  const all = activeProjects(s);
   const found = all.find((p) => p.id === name) ?? all.find((p) => plain(p.name) === plain(name));
   if (!found) throw new ToolError(`No project called "${name}". Projects: Inbox, ${all.map((p) => p.name).join(', ')}.`);
   return found.id;
@@ -117,7 +118,7 @@ const TASK_FIELDS = {
 
 function changesFor(d: Draft, ctx: Ctx, a: Args) {
   const out: Partial<Task> = {};
-  const description = str(a, 'description', 20_000);
+  const description = str(a, 'description', LIMITS.text);
   if (description !== undefined) out.description = description;
   const priority = int(a, 'priority', 1, 4);
   if (priority !== undefined) out.priority = priority as Priority;
@@ -127,7 +128,7 @@ function changesFor(d: Draft, ctx: Ctx, a: Args) {
   if (deadline !== undefined) out.deadline = deadline;
   const labels = strings(a, 'labels', 20);
   if (labels) out.labels = [...new Set(labels.map((n) => labelId(d, ctx, n.replace(/^@/, '').replace(/\s+/g, '-'))))];
-  const cycles = int(a, 'cycles', 0, 20);
+  const cycles = int(a, 'cycles', 0, MAX_CYCLES);
   if (cycles !== undefined) out.estimate = cycles;
   return out;
 }
@@ -144,19 +145,18 @@ const TOOLS: Tool[] = [
       const settings = settingsOf(s);
       const open = openTasks(s);
       const lists = todayLists(s, today);
-      const sessions = sessionsByTask(s);
-      const show = (t: Task) => brief(s, t, focusOf(sessions.get(t.id)).ms);
+      const show = (t: Task) => brief(s, t, focusOf(occurrenceSessions(s, t)).ms);
       const from = weekStartOf(today, settings.weekStart);
       const week = rangeReport(s, from, addDays(from, 6), settings.timeZone || 'UTC');
       return {
         today,
-        day: formatDay(today, ''),
+        day: DAY_NAMES[weekday(today)],
         todays_plan: lists.planned.map(show),
         due_today: lists.due.map(show),
         past_their_date: lists.past.length,
         this_week: { focused: duration(week.focusMs), goal_hours: settings.weeklyHours, tasks_finished: week.done, goal_tasks: settings.weeklyTasks },
         inbox_open: open.filter((t) => t.projectId === INBOX).length,
-        projects: s.all('projects').filter((p) => !p.archived).sort(byOrder).map((p) => ({
+        projects: activeProjects(s).sort(byOrder).map((p) => ({
           name: p.name,
           open: open.filter((t) => t.projectId === p.id).length,
           sections: s.all('sections').filter((x) => x.projectId === p.id).sort(byOrder).map((x) => x.name),
@@ -192,8 +192,7 @@ const TOOLS: Tool[] = [
         try { tasks = tasks.filter(compileFilter(filter, s, today)); } catch (e) { throw new ToolError((e as Error).message); }
       }
       const limit = int(a, 'limit', 1, 200) ?? 50;
-      const sessions = sessionsByTask(s);
-      return { total: tasks.length, tasks: tasks.sort(byDue).slice(0, limit).map((t) => brief(s, t, focusOf(sessions.get(t.id)).ms)) };
+      return { total: tasks.length, tasks: tasks.sort(byDue).slice(0, limit).map((t) => brief(s, t, focusOf(occurrenceSessions(s, t)).ms)) };
     },
   },
   {
@@ -204,9 +203,9 @@ const TOOLS: Tool[] = [
     async run(env, a) {
       const s = await load(env.DB);
       const task = taskOf(s, str(a, 'id'));
-      const sessions = s.all('sessions').filter((x) => x.taskId === task.id);
+      const sessions = s.all('sessions').filter((x) => x.taskId === task.id).sort((x, y) => x.startedAt - y.startedAt);
       return {
-        ...brief(s, task, focusOf(sessions).ms),
+        ...brief(s, task, focusOf(occurrenceSessions(s, task)).ms),
         notes: task.description,
         subtasks: descendants(s, task.id).map((t) => brief(s, t)),
         comments: s.all('comments').filter((c) => c.taskId === task.id).sort((x, y) => x.createdAt - y.createdAt).map((c) => c.body),
@@ -225,7 +224,7 @@ const TOOLS: Tool[] = [
       const list = a.tasks;
       if (!Array.isArray(list) || !list.length || list.length > 50) throw new ToolError('tasks must hold 1 to 50 items.');
       const ids = await edit(env.DB, (d, ctx) => (list as Args[]).map((item) => {
-        const title = str(item ?? {}, 'title', 1000)?.replace(/\s+/g, ' ').trim();
+        const title = str(item ?? {}, 'title', LIMITS.title)?.replace(/\s+/g, ' ').trim();
         if (!title) throw new ToolError('Every task needs a title.');
         const parentId = str(item, 'parent_id');
         if (parentId) taskOf(d, parentId);
@@ -257,7 +256,7 @@ const TOOLS: Tool[] = [
       await edit(env.DB, (d, ctx) => {
         const task = taskOf(d, id);
         const fields = changesFor(d, ctx, a);
-        const title = str(a, 'title', 1000)?.replace(/\s+/g, ' ').trim();
+        const title = str(a, 'title', LIMITS.title)?.replace(/\s+/g, ' ').trim();
         if (title) fields.title = title;
         if (typeof a.someday === 'boolean') Object.assign(fields, { someday: a.someday, ...(a.someday && { plannedFor: null }) });
         if (Object.keys(fields).length) updateTask(d, ctx, id, fields);
@@ -268,8 +267,11 @@ const TOOLS: Tool[] = [
           move(d, ctx, id, { projectId, sectionId: section ? findSection(d, projectId, section) : null, parentId: null });
         }
         if (typeof a.plan_today === 'boolean') planTask(d, ctx, id, a.plan_today ? ctx.today : null);
-        const comment = str(a, 'comment', 10_000)?.trim();
-        if (comment) d.put('comments', newId(), { taskId: id, body: comment, createdAt: ctx.now });
+        const comment = str(a, 'comment', LIMITS.text)?.trim();
+        if (comment) {
+          d.put('comments', newId(), { taskId: id, body: comment, createdAt: ctx.now });
+          updateTask(d, ctx, id, {});
+        }
       });
       const s = await load(env.DB);
       return brief(s, taskOf(s, id));
@@ -352,7 +354,7 @@ async function handle(env: Env, message: unknown) {
   switch (m.method) {
     case 'initialize': {
       const asked = m.params?.protocolVersion as string;
-      return ok({ protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: 'deep-work-tasks', title: 'Deep Work Tasks', version: '1.0.0' }, instructions: INSTRUCTIONS });
+      return ok({ protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: 'deep-work-tasks', title: 'Deep Work Tasks', version: '1.1.0' }, instructions: INSTRUCTIONS });
     }
     case 'ping': return ok({});
     case 'tools/list': return ok({ tools: TOOLS.map(({ run: _run, ...tool }) => tool) });

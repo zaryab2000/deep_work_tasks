@@ -14,7 +14,7 @@ export function Upcoming() {
   const [days, setDays] = useState(14);
   const now = today();
   const dated = openTasks(s).filter((t) => t.due || t.deadline);
-  const past = dated.filter((t) => t.due && t.due < now).sort(byDue);
+  const past = dated.filter((t) => (t.due && t.due < now) || (t.deadline && t.deadline < now)).sort(byDue);
   const list = Array.from({ length: days }, (_, i) => addDays(now, i));
   const later = dated.filter((t) => (t.due ?? t.deadline)! > list[list.length - 1]).sort(byDue);
 

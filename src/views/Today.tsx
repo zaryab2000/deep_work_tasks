@@ -2,7 +2,7 @@ import { closestCenter, DndContext, type DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { useState } from 'react';
 import { DAY_NAMES, formatDay, MONTHS, toUtc, weekday } from '../../shared/dates';
-import { duration, focusOf, sweepCandidates, todayLists, weekReport } from '../../shared/select';
+import { duration, focusOf, occurrenceSessions, sweepCandidates, todayLists, weekReport } from '../../shared/select';
 import { planTask, updateTask } from '../../shared/ops';
 import type { Task } from '../../shared/types';
 import { act, today, useSettings, useStore } from '../store/store';
@@ -23,8 +23,12 @@ export function Today() {
   const { planned, due, past, leftOver } = todayLists(s, now);
   const open = planned.filter((t) => !t.completedAt);
 
-  const sessions = s.all('sessions');
-  const cyclesDone = (t: Task) => focusOf(sessions.filter((x) => x.taskId === t.id)).cycles;
+  const cyclesDone = (t: Task) => focusOf(occurrenceSessions(s, t)).cycles;
+  const pastDue = (t: Task) => Boolean(t.due && t.due < now);
+  const pastDeadline = (t: Task) => Boolean(t.deadline && t.deadline < now);
+  const clearPast = (t: Task) => ({
+    ...(pastDue(t) && { due: null, time: null, recurrence: null }), ...(pastDeadline(t) && { deadline: null }),
+  });
   const estimate = planned.reduce((n, t) => n + (t.estimate || 0), 0);
   const left = open.reduce((n, t) => n + Math.max(0, t.estimate - cyclesDone(t)), 0);
   const unsized = open.filter((t) => !t.estimate).length;
@@ -110,17 +114,15 @@ export function Today() {
             <button type="button" className="flex items-center gap-2 flex-1 text-left" aria-expanded={showPast} onClick={() => setShowPast(!showPast)}>
               <Icon name={showPast ? 'down' : 'chevron'} size={15} /><h3 className="text-soft">Past date ({past.length})</h3>
             </button>
-            {showPast && <button type="button" className="link text-sm" onClick={() => act(`Cleared ${past.length} dates`, (dr, c) => past.forEach((t) => updateTask(dr, c, t.id, {
-              ...(t.due && t.due < now && { due: null, time: null }), ...(t.deadline && t.deadline < now && { deadline: null }),
-            })))}>Clear all dates</button>}
+            {showPast && <button type="button" className="link text-sm" onClick={() => act(`Cleared ${past.length} dates`, (dr, c) => past.forEach((t) => updateTask(dr, c, t.id, clearPast(t))))}>Clear all dates</button>}
           </div>
           {showPast && past.map((t) => (
             <div key={t.id}>
               <TaskRow task={t} showProject collapsible={false} />
               <div className="flex gap-2 pl-9 py-1">
-                <button type="button" className="chip" onClick={() => act('Moved to today', (dr, c) => updateTask(dr, c, t.id, t.due ? { due: now } : { deadline: now }))}>{formatDay(now, now)}</button>
-                <button type="button" className="chip" onClick={() => setUi({ picker: { kind: t.due && t.due < now ? 'date' : 'deadline', id: t.id } })}>New date</button>
-                <button type="button" className="chip" onClick={() => act('Date cleared', (dr, c) => updateTask(dr, c, t.id, t.due && t.due < now ? { due: null, time: null } : { deadline: null }))}>Clear</button>
+                <button type="button" className="chip" onClick={() => act('Moved to today', (dr, c) => updateTask(dr, c, t.id, { ...(pastDue(t) && { due: now }), ...(pastDeadline(t) && { deadline: now }) }))}>{formatDay(now, now)}</button>
+                <button type="button" className="chip" onClick={() => setUi({ picker: { kind: pastDue(t) ? 'date' : 'deadline', id: t.id } })}>New date</button>
+                <button type="button" className="chip" onClick={() => act('Date cleared', (dr, c) => updateTask(dr, c, t.id, clearPast(t)))}>Clear</button>
               </div>
             </div>
           ))}

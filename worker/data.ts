@@ -1,4 +1,5 @@
-import { merge, type Rec } from '../shared/merge';
+import { MAX_SKEW_MS, merge, toServerTime, type Rec } from '../shared/merge';
+import { badField } from '../shared/validate';
 import { dayKey } from '../shared/dates';
 import { draft, emptyEntities, settingsOf, toEntity, type Draft, type Snapshot } from '../shared/snapshot';
 import { COLLECTIONS, type Change, type Collection, type Patch } from '../shared/types';
@@ -13,11 +14,15 @@ interface Row { c: Collection; id: string; f: string; t: string; seq: number }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-export function isChange(x: unknown): x is Change {
-  return isObject(x) && COLLECTIONS.includes(x.c as Collection)
-    && typeof x.id === 'string' && x.id.length > 0 && x.id.length <= 120
-    && isObject(x.f) && isObject(x.t) && Object.keys(x.f).length <= 60
-    && JSON.stringify(x).length <= MAX_RECORD_CHARS;
+/** Why an incoming change cannot be stored, or null when it can. */
+export function rejection(x: unknown): string | null {
+  if (!isObject(x) || !COLLECTIONS.includes(x.c as Collection) || typeof x.id !== 'string' || !x.id || x.id.length > 120
+    || !isObject(x.f) || !isObject(x.t)) return 'unreadable';
+  if (Object.keys(x.f).length > 60 || JSON.stringify(x).length > MAX_RECORD_CHARS) return 'too large';
+  const f = x.f;
+  const t = x.t;
+  const bad = Object.keys(f).find((k) => typeof t[k] !== 'number' || !Number.isFinite(t[k]) || badField(x.c as Collection, k, f[k]));
+  return bad === undefined ? null : `bad field "${bad.slice(0, 40)}"`;
 }
 
 export const meta = async (db: D1Database) => (await db
@@ -41,18 +46,18 @@ async function fetchRecords(db: D1Database, items: { c: Collection; id: string }
  * If someone else wrote in between, it reads again and retries.
  */
 async function commit<T extends { c: Collection; id: string }>(db: D1Database, items: T[], stamp: (current: Rec | undefined, item: T) => Change) {
-  if (!items.length) return;
+  if (!items.length) return new Map<string, Rec>();
   for (let attempt = 0; attempt < 8; attempt++) {
     const { version, top } = await meta(db);
     const records = await fetchRecords(db, items);
     const changed = new Set<string>();
     for (const item of items) {
       const key = keyOf(item);
-      const result = merge(records.get(key), stamp(records.get(key), item));
+      const result = merge(records.get(key), stamp(records.get(key), item), Date.now() + MAX_SKEW_MS);
       records.set(key, result.rec);
       if (result.changed) changed.add(key);
     }
-    if (!changed.size) return;
+    if (!changed.size) return records;
     const rows = [...changed].map((key, i) => {
       const r = records.get(key)!;
       return [r.c, r.id, JSON.stringify(r.f), JSON.stringify(r.t), top + i + 1];
@@ -80,19 +85,36 @@ async function commit<T extends { c: Collection; id: string }>(db: D1Database, i
     }
     push();
     const results = await db.batch(statements);
-    if (results[0].meta.changes) return;
+    if (results[0].meta.changes) return records;
   }
   throw new HttpError(503, 'The database is busy. Try again.');
 }
 
-export const applyChanges = (db: D1Database, changes: Change[]) => commit(db, changes, (_current, change) => change);
+/**
+ * Stores changes from a device. Returns the server's copy of every record that now differs
+ * from what the device sent (its stamps were corrected, or a newer edit won), so the device
+ * can take that copy as the truth.
+ */
+export async function applyChanges(db: D1Database, changes: Change[], deviceNow?: unknown): Promise<Rec[]> {
+  const fixed = toServerTime(changes, Date.now(), deviceNow);
+  const records = await commit(db, fixed, (_current, change) => change);
+  const differs = new Map<string, Rec>();
+  for (const sent of changes) {
+    const rec = records.get(keyOf(sent));
+    if (!rec) continue;
+    const altered = Object.keys(sent.f).some((k) => rec.t[k] !== sent.t[k] || JSON.stringify(rec.f[k]) !== JSON.stringify(sent.f[k]));
+    if (altered) differs.set(keyOf(sent), rec);
+  }
+  return [...differs.values()];
+}
 
 /** An edit made by the server is stamped now, and always after what it replaces. */
 export const applyPatches = (db: D1Database, patches: Patch[]) => {
   const now = Date.now();
+  const after = (t = 0) => (t > now + MAX_SKEW_MS ? now : Math.max(now, t + 1));
   return commit(db, patches, (current, patch) => ({
     ...patch,
-    t: Object.fromEntries(Object.keys(patch.f).map((k) => [k, Math.max(now, (current?.t[k] ?? 0) + 1)])),
+    t: Object.fromEntries(Object.keys(patch.f).map((k) => [k, after(current?.t[k])])),
   }));
 };
 

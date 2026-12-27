@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { MAX_CYCLES } from '../../shared/limits';
 import { byDue, openTasks, todayLists } from '../../shared/select';
 import type { Task } from '../../shared/types';
 import { today, useStore } from '../store/store';
@@ -78,7 +79,7 @@ function Choice({ task, on }: { task: Task; on?: boolean }) {
       {on && <Cycles estimate={task.estimate} done={0} />}
       {on && (
         <select className="field !w-auto !py-1" value={task.estimate} aria-label="Size in cycles" onChange={(e) => patchTask(task.id, { estimate: +e.target.value }, null)}>
-          {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n ? `${n} ${n === 1 ? 'cycle' : 'cycles'}` : 'Size'}</option>)}
+          {Array.from({ length: Math.max(MAX_CYCLES, task.estimate) + 1 }, (_, n) => n).map((n) => <option key={n} value={n}>{n ? `${n} ${n === 1 ? 'cycle' : 'cycles'}` : 'Size'}</option>)}
         </select>
       )}
     </div>

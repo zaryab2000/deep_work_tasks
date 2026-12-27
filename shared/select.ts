@@ -1,11 +1,11 @@
 import { addDays, dayKey, diffDays, weekStartOf } from './dates';
-import { byOrder } from './ops';
+import { archivedProjectIds, byOrder } from './ops';
 import { settingsOf, type Snapshot } from './snapshot';
 import type { FocusSession, Task } from './types';
 
 /** Open tasks that belong on screen: not done, not parked, not in an archived project. */
 export function openTasks(s: Snapshot, includeSomeday = false): Task[] {
-  const hidden = new Set(s.all('projects').filter((p) => p.archived).map((p) => p.id));
+  const hidden = archivedProjectIds(s);
   return s.all('tasks').filter((t) => !t.completedAt && !hidden.has(t.projectId) && (includeSomeday || !t.someday));
 }
 
@@ -13,7 +13,8 @@ export const byDue = (a: Task, b: Task) =>
   (a.due ?? '9999').localeCompare(b.due ?? '9999') || (a.time ?? '99').localeCompare(b.time ?? '99') || a.priority - b.priority || byOrder(a, b);
 
 export function todayLists(s: Snapshot, today: string) {
-  const all = s.all('tasks').filter((t) => t.plannedFor === today);
+  const hidden = archivedProjectIds(s);
+  const all = s.all('tasks').filter((t) => t.plannedFor === today && !hidden.has(t.projectId));
   const planned = all.sort((a, b) => Number(Boolean(a.completedAt)) - Number(Boolean(b.completedAt)) || a.planOrder - b.planOrder);
   const rest = openTasks(s).filter((t) => t.plannedFor !== today);
   return {
@@ -24,10 +25,15 @@ export function todayLists(s: Snapshot, today: string) {
   };
 }
 
-export function sessionsByTask(s: Snapshot) {
-  const map = new Map<string, FocusSession[]>();
-  for (const x of s.all('sessions')) map.set(x.taskId, [...(map.get(x.taskId) ?? []), x]);
-  return map;
+/**
+ * The focus sessions that count towards a task as it stands now. A repeating task keeps one id
+ * for every occurrence, so only the sessions since it was last ticked off count.
+ */
+export function occurrenceSessions(s: Snapshot, task: Task): FocusSession[] {
+  const list = s.all('sessions').filter((x) => x.taskId === task.id);
+  if (!task.recurrence) return list;
+  const since = s.all('completions').reduce((n, c) => (c.taskId === task.id && c.at > n ? c.at : n), 0);
+  return list.filter((x) => x.startedAt >= since);
 }
 
 export const focusOf = (list: FocusSession[] | undefined) => ({

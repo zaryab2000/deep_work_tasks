@@ -5,8 +5,8 @@ import { App } from './App';
 import { startBridge } from './lib/bridge';
 import { parseRoute } from './lib/router';
 import { applyTheme } from './lib/ui';
-import { act, loadStore, snapshot } from './store/store';
-import { startSync } from './store/sync';
+import { act, deviceZone, loadStore, snapshot } from './store/store';
+import { onSynced, startSync } from './store/sync';
 import './styles.css';
 
 applyTheme();
@@ -37,14 +37,16 @@ async function start() {
     root.render(<p style={{ padding: 24 }}>This browser is not letting the app store data. Leave private browsing and reload.</p>);
     return;
   }
-  // The server and Claude need your time zone to know what "today" is.
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // The server and Claude need your time zone to know what "today" is. It is recorded once,
+  // after the first sync has shown that none is set; Settings changes it from then on.
+  onSynced(() => {
+    if (!snapshot.get('settings', 'user')?.timeZone) act(null, (d) => d.put('settings', 'user', { timeZone: deviceZone() }));
+  });
   root.render(<StrictMode><App /></StrictMode>);
   captureFromAddress();
   window.addEventListener('hashchange', captureFromAddress);
   startBridge();
   await startSync(db);
-  if (snapshot.get('settings', 'user')?.timeZone !== timeZone) act(null, (d) => d.put('settings', 'user', { timeZone }));
   navigator.storage?.persist?.();
   if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('/sw.js').catch(() => {});
 }

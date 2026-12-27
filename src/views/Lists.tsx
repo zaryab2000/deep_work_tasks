@@ -1,11 +1,12 @@
 /** Filters, labels, Someday, and the lists they open. */
 import { useState } from 'react';
 import { compileFilter } from '../../shared/filters';
+import type { Snapshot } from '../../shared/snapshot';
 import { newId } from '../../shared/merge';
-import { byOrder } from '../../shared/ops';
+import { archivedProjectIds, byOrder } from '../../shared/ops';
 import { byDue, openTasks } from '../../shared/select';
 import type { Task } from '../../shared/types';
-import { act, today, useStore } from '../store/store';
+import { act, today, useStore, zone } from '../store/store';
 import { askText, confirmDelete } from '../lib/actions';
 import { go } from '../lib/router';
 import { Empty, Menu } from '../components/common';
@@ -17,6 +18,9 @@ export const BUILT_IN_FILTERS = [
   { id: 'soon', name: 'Next 7 days', query: '7 days' },
   { id: 'nodate-p1p2', name: 'Important, no date', query: '(p1 | p2) & no date' },
 ];
+
+/** Parked tasks only join in when the filter asks about them. */
+const matching = (s: Snapshot, query: string) => openTasks(s, /someday/i.test(query)).filter(compileFilter(query, s, today(), zone()));
 
 function TaskResults({ tasks }: { tasks: Task[] }) {
   return tasks.length
@@ -31,7 +35,7 @@ function FilterForm({ onSaved }: { onSaved: () => void }) {
   let error = '';
   let count: number | null = null;
   if (query.trim()) {
-    try { count = openTasks(s, true).filter(compileFilter(query, s, today())).length; } catch (e) { error = (e as Error).message; }
+    try { count = matching(s, query).length; } catch (e) { error = (e as Error).message; }
   }
   return (
     <form className="card p-3 flex flex-col gap-2 my-2" onSubmit={(e) => {
@@ -42,7 +46,7 @@ function FilterForm({ onSaved }: { onSaved: () => void }) {
     }}>
       <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Filter name" aria-label="Filter name" autoFocus />
       <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="p1 & ##All in AI" aria-label="Filter query" />
-      <p className={`text-sm ${error ? 'text-red' : 'text-soft'}`}>{error || (count === null ? 'Use p1, today, 7 days, no date, #Project, ##Project, /Section, @label, search: word, with & | ! and brackets.' : `${count} matching tasks`)}</p>
+      <p className={`text-sm ${error ? 'text-red' : 'text-soft'}`}>{error || (count === null ? 'Use p1, today, 7 days, no date, #Project, ##Project, /Section, @label, search: word, with & | ! and brackets. Quote a search that contains & or |.' : `${count} matching tasks`)}</p>
       <div className="flex justify-end gap-2">
         <button type="button" className="btn" onClick={onSaved}>Cancel</button>
         <button type="submit" className="btn primary" disabled={!name.trim() || !query.trim() || Boolean(error)}>Save filter</button>
@@ -56,9 +60,9 @@ export function Filters() {
   const [adding, setAdding] = useState(false);
   const mine = s.all('filters').sort(byOrder);
   const labels = s.all('labels').sort((a, b) => a.name.localeCompare(b.name));
-  const open = openTasks(s, true);
+  const open = openTasks(s);
   const count = (query: string) => {
-    try { return open.filter(compileFilter(query, s, today())).length; } catch { return 0; }
+    try { return matching(s, query).length; } catch { return 0; }
   };
   return (
     <div className="page">
@@ -100,7 +104,7 @@ export function FilterView({ id }: { id: string }) {
   if (!filter) return <div className="page"><Empty title="This filter is gone" /></div>;
   let tasks: Task[] = [];
   let error = '';
-  try { tasks = openTasks(s, /someday/i.test(filter.query)).filter(compileFilter(filter.query, s, today())); } catch (e) { error = (e as Error).message; }
+  try { tasks = matching(s, filter.query); } catch (e) { error = (e as Error).message; }
   return (
     <div className="page">
       <h1>{filter.name}</h1>
@@ -124,7 +128,8 @@ export function LabelView({ id }: { id: string }) {
 
 export function Someday() {
   const s = useStore();
-  const tasks = s.all('tasks').filter((t) => t.someday && !t.completedAt);
+  const hidden = archivedProjectIds(s);
+  const tasks = s.all('tasks').filter((t) => t.someday && !t.completedAt && !hidden.has(t.projectId));
   return (
     <div className="page">
       <h1>Someday</h1>

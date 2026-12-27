@@ -1,8 +1,9 @@
 /** Talks to the Deep Cycle extension through its content script on this page. */
 import { useSyncExternalStore } from 'react';
 import { createTask, planTask, setDone } from '../../shared/ops';
+import { focusOf, occurrenceSessions, todayLists } from '../../shared/select';
 import { INBOX, type FocusSession, type Task } from '../../shared/types';
-import { act, notify, onWrite, snapshot, today } from '../store/store';
+import { act, notify, onWrite, recordOf, snapshot, today } from '../store/store';
 import { enrichLinks } from './actions';
 import { openTask } from './router';
 
@@ -25,13 +26,14 @@ const send = (type: string, payload: Record<string, unknown> = {}) =>
   window.postMessage({ source: 'deep-work-tasks', type, ...payload }, window.location.origin);
 
 export function focusOn(task: Task) {
+  if (task.completedAt) return;
   if (!cycle.connected) {
     notify('Deep Cycle is not connected in this browser. Settings shows how.');
     return;
   }
   // What you focus on belongs in today's plan, so the day shows where the time went.
   if (task.plannedFor !== today()) act(null, (d, c) => planTask(d, c, task.id, c.today));
-  const doneCycles = snapshot.all('sessions').filter((s) => s.taskId === task.id && s.full).length;
+  const doneCycles = focusOf(occurrenceSessions(snapshot, task)).cycles;
   send('focus', { taskId: task.id, title: plainTitle(task.title), cycles: Math.max(1, task.estimate - doneCycles) });
 }
 
@@ -67,7 +69,7 @@ function receiveCaptures(list: Capture[]) {
     if (typeof x?.id !== 'string') continue;
     const id = `cap-${x.id}`;
     ids.push(x.id);
-    if (snapshot.get('tasks', id)) continue;
+    if (recordOf('tasks', id)) continue; // saved before, even if deleted since
     const url = /^https?:\/\//.test(x.url) ? x.url : '';
     const name = String(x.title || url).replace(/[\[\]\n]+/g, ' ').trim().slice(0, 200);
     const title = url ? (name === url ? url : `[${name}](${url.replace(/\)/g, '%29')})`) : name;
@@ -110,8 +112,8 @@ export function startBridge() {
   let timer: ReturnType<typeof setTimeout>;
   const sendToday = () => {
     if (!cycle.connected) return;
-    const tasks = snapshot.all('tasks').filter((t) => t.plannedFor === today() && !t.completedAt)
-      .sort((a, b) => a.planOrder - b.planOrder).slice(0, 30).map((t) => ({ id: t.id, title: plainTitle(t.title) }));
+    const tasks = todayLists(snapshot, today()).planned.filter((t) => !t.completedAt)
+      .slice(0, 30).map((t) => ({ id: t.id, title: plainTitle(t.title) }));
     const json = JSON.stringify(tasks);
     if (json !== last) {
       last = json;

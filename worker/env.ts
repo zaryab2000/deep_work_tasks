@@ -18,10 +18,30 @@ export class HttpError extends Error {
   }
 }
 
+/** Reads a body, giving up as soon as it passes the limit, whatever its headers claim. */
+async function readText(request: Request, limit: number) {
+  const tooLarge = new HttpError(413, 'Request is too large.');
+  if (Number(request.headers.get('content-length') ?? 0) > limit) throw tooLarge;
+  const reader = request.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > limit) {
+      reader.cancel().catch(() => {});
+      throw tooLarge;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+/** `limit` is in bytes. */
 export async function readJson(request: Request, limit = 4_000_000): Promise<unknown> {
-  if (Number(request.headers.get('content-length') ?? 0) > limit) throw new HttpError(413, 'Request is too large.');
-  const text = await request.text();
-  if (text.length > limit) throw new HttpError(413, 'Request is too large.');
+  const text = await readText(request, limit);
   try {
     return JSON.parse(text);
   } catch {

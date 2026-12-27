@@ -1,13 +1,13 @@
 import { useState } from 'react';
-import { addDays, DAY_NAMES, formatDay, MONTHS, toUtc, weekday, weekStartOf } from '../../shared/dates';
+import { addDays, DAY_NAMES, dayKey, formatDay, MONTHS, toUtc, weekday, weekStartOf } from '../../shared/dates';
 import { setDone } from '../../shared/ops';
 import { duration, rangeReport } from '../../shared/select';
-import { act, today, useSettings, useStore } from '../store/store';
+import { act, today, useSettings, useStore, zone } from '../store/store';
 import { openTask } from '../lib/router';
 import { Empty } from '../components/common';
 import { Icon } from '../components/Icons';
 
-const clock = (ts: number) => new Date(ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const clock = (ts: number) => new Date(ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone: zone() });
 const short = (day: string) => `${toUtc(day).getUTCDate()} ${MONTHS[toUtc(day).getUTCMonth()]}`;
 
 /** Hours of deep work and tasks finished: what replaces karma. */
@@ -18,7 +18,7 @@ export function Log() {
   const [shown, setShown] = useState(100);
   const now = today();
   const start = addDays(weekStartOf(now, settings.weekStart), -7 * back);
-  const week = rangeReport(s, start, addDays(start, 6));
+  const week = rangeReport(s, start, addDays(start, 6), zone());
   const max = Math.max(3_600_000, ...week.days.map((d) => d.focusMs));
   const byProject = new Map<string, number>();
   for (const x of week.sessions) {
@@ -29,7 +29,7 @@ export function Log() {
   const history = s.all('completions').sort((a, b) => b.at - a.at);
   const days = new Map<string, typeof history>();
   for (const c of history.slice(0, shown)) {
-    const day = new Date(c.at).toLocaleDateString('en-CA');
+    const day = dayKey(c.at, zone());
     days.set(day, [...(days.get(day) ?? []), c]);
   }
   const goal = (label: string, value: number, target: number, text: string) => (
@@ -83,7 +83,7 @@ export function Log() {
             <div key={x.id} className="border-b border-line py-1.5">
               <div className="flex gap-3">
                 <button type="button" className="flex-1 text-left min-w-0 truncate" onClick={() => s.get('tasks', x.taskId) && openTask(x.taskId)}>{x.title}</button>
-                <span className="text-soft text-sm whitespace-nowrap">{formatDay(new Date(x.startedAt).toLocaleDateString('en-CA'), now)} {clock(x.startedAt)}, {duration(x.focusMs)}</span>
+                <span className="text-soft text-sm whitespace-nowrap">{formatDay(dayKey(x.startedAt, zone()), now)} {clock(x.startedAt)}, {duration(x.focusMs)}</span>
               </div>
               {x.note && <div className="text-soft text-sm">{x.note}</div>}
             </div>

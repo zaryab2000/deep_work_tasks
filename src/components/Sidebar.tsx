@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { createProject, applyTemplate, BUILT_IN_TEMPLATES } from '../../shared/ops';
+import { activeProjects, createProject, applyTemplate, BUILT_IN_TEMPLATES } from '../../shared/ops';
 import { openTasks, todayLists } from '../../shared/select';
 import { INBOX } from '../../shared/types';
 import { act, today, useStore } from '../store/store';
@@ -89,7 +89,7 @@ export function NavList({ onNavigate }: { onNavigate?: () => void }) {
     </button>
   );
   const all = s.all('projects');
-  const tree = projectTree(all);
+  const tree = projectTree(activeProjects(s));
   const dot = (id: string) => <span style={{ width: 10, height: 10, borderRadius: 3, flex: 'none', margin: '0 4px', background: PROJECT_COLORS[s.get('projects', id)?.color ?? 'cobalt'] }} />;
   const favourites = tree.filter((p) => s.get('projects', p.id)?.favorite);
   const archived = all.filter((p) => p.archived);

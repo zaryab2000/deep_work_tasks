@@ -15,5 +15,6 @@
     "resolveJsonModule": true,
     "types": ["vite/client"]
   },
-  "include": ["src", "shared", "tests/unit", "vite.config.ts"]
+  "include": ["src", "shared", "tests/unit", "vite.config.ts"],
+  "exclude": ["tests/unit/worker.test.ts"]
 }

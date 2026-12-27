@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
 import { formatDay, recurrenceText } from '../../shared/dates';
+import { LIMITS } from '../../shared/limits';
+import { activeProjects } from '../../shared/ops';
 import { outline, quickAdd } from '../../shared/quickadd';
 import { INBOX, type Task } from '../../shared/types';
 import { today, useStore } from '../store/store';
@@ -14,7 +16,7 @@ export function Understood({ text, defaults }: { text: string; defaults: Partial
   const lines = outline(text);
   if (lines.length > 1) return <div className="text-sm text-soft">{lines.length} tasks, one per line</div>;
   const p = quickAdd(text, {
-    today: today(), projects: [{ id: INBOX, name: 'Inbox' }, ...s.all('projects').filter((x) => !x.archived)],
+    today: today(), projects: [{ id: INBOX, name: 'Inbox' }, ...activeProjects(s)],
     sections: s.all('sections'), currentProject: defaults.projectId,
   });
   const chips = [
@@ -36,7 +38,7 @@ export function QuickInput({ value, onChange, onSubmit, placeholder, label, auto
 }) {
   return (
     <textarea className="field resize-none" rows={Math.min(8, value.split('\n').length)} value={value} placeholder={placeholder} aria-label={label}
-      autoFocus={autoFocus} enterKeyHint="done" onChange={(e) => onChange(e.target.value)}
+      autoFocus={autoFocus} enterKeyHint="done" maxLength={LIMITS.input} onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
           e.preventDefault();

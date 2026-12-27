@@ -1,5 +1,6 @@
 import { nextOccurrence } from './dates';
 import { newId } from './merge';
+import { LIMITS } from './limits';
 import { outline, plain, quickAdd } from './quickadd';
 import type { Draft, Snapshot } from './snapshot';
 import { INBOX, type Project, type Section, type Task, type Template } from './types';
@@ -55,11 +56,42 @@ export function orderAt(list: { order: number }[], index: number): number {
   return (before + after) / 2;
 }
 
+/** Archived projects and everything filed under them. */
+export function archivedProjectIds(s: Snapshot): Set<string> {
+  const projects = s.all('projects');
+  const ids = new Set(projects.filter((p) => p.archived).map((p) => p.id));
+  for (let grew = ids.size > 0; grew;) {
+    grew = false;
+    for (const p of projects) if (p.parentId && ids.has(p.parentId) && !ids.has(p.id)) { ids.add(p.id); grew = true; }
+  }
+  return ids;
+}
+
+export const activeProjects = (s: Snapshot) => {
+  const hidden = archivedProjectIds(s);
+  return s.all('projects').filter((p) => !hidden.has(p.id));
+};
+
+/** An open task cannot sit under a finished one, so the finished ones reopen. */
+function reopenAbove(d: Draft, ctx: Ctx, parentId: string | null | undefined) {
+  const parent = parentId ? d.get('tasks', parentId) : undefined;
+  if (parent && [parent, ...ancestors(d, parent)].some((t) => t.completedAt)) {
+    for (const t of [...ancestors(d, parent).reverse(), parent]) if (t.completedAt) setDone(d, ctx, t.id, false);
+  }
+}
+
 const doneSection = (s: Snapshot, projectId: string) =>
   s.all('sections').filter((x) => x.projectId === projectId && x.marksDone).sort(byOrder)[0];
 
+/** A pasted title longer than the limit keeps its full text in the description. */
+function fitTitle({ title = '', description = '' }: Partial<Task>) {
+  if (title.length <= LIMITS.title) return {};
+  return { title: `${title.slice(0, LIMITS.title - 1)}…`, description: [title, description].filter(Boolean).join('\n\n').slice(0, LIMITS.text) };
+}
+
 export function createTask(d: Draft, ctx: Ctx, fields: Partial<Task>, position: 'top' | 'bottom' = 'bottom'): string {
   const id = fields.id ?? newId();
+  if (!fields.completedAt) reopenAbove(d, ctx, fields.parentId);
   const parent = fields.parentId ? d.get('tasks', fields.parentId) : undefined;
   const projectId = parent?.projectId ?? fields.projectId ?? INBOX;
   const sectionId = parent ? parent.sectionId : fields.sectionId ?? null;
@@ -68,6 +100,8 @@ export function createTask(d: Draft, ctx: Ctx, fields: Partial<Task>, position: 
     title: '', description: '', priority: 4, labels: [], due: null, time: null, deadline: null, recurrence: null,
     completedAt: null, someday: false, collapsed: false, plannedFor: null, planOrder: 0, estimate: 0,
     ...fields,
+    ...fitTitle(fields),
+    deleted: false,
     projectId, sectionId, parentId: parent?.id ?? null,
     order: fields.order ?? orderAt(list, position === 'top' ? 0 : list.length),
     createdAt: ctx.now, touchedAt: ctx.now,
@@ -85,16 +119,16 @@ export function labelId(d: Draft, ctx: Ctx, name: string): string {
 }
 
 /** Adds one task per line of Quick Add text. Indented lines become sub-tasks. */
-export function addFromText(d: Draft, ctx: Ctx, text: string, defaults: Partial<Task> = {}, position: 'top' | 'bottom' = 'bottom'): string[] {
-  const projects = d.all('projects').filter((p) => !p.archived);
-  const sections = d.all('sections');
+export function addFromText(d: Draft, ctx: Ctx, text: string, defaults: Partial<Task> = {}, position: 'top' | 'bottom' = 'bottom', captured = false): string[] {
+  const projects = captured ? [] : activeProjects(d);
+  const sections = captured ? [] : d.all('sections');
   const lines = outline(text);
   const ids: string[] = [];
   const stack: string[] = [];
   const ordered = position === 'top' ? [] as string[] : null;
   for (const line of lines) {
     const parsed = quickAdd(line.title, {
-      today: ctx.today, projects: [{ id: INBOX, name: 'Inbox' }, ...projects], sections, currentProject: defaults.projectId,
+      today: ctx.today, projects: captured ? [] : [{ id: INBOX, name: 'Inbox' }, ...projects], sections, currentProject: defaults.projectId, noLabels: captured,
     });
     if (!parsed.title) continue;
     const parentId = line.depth ? stack[line.depth - 1] : defaults.parentId ?? null;
@@ -162,7 +196,8 @@ export function setDone(d: Draft, ctx: Ctx, id: string, done: boolean) {
   for (const t of [task, ...ancestors(d, task)]) {
     if (!t.completedAt) continue;
     updateTask(d, ctx, t.id, { completedAt: null });
-    d.put('completions', completionId(t), { deleted: true });
+    // A task that started repeating after it was finished was logged under its plain id.
+    for (const key of [t.id, completionId(t)]) if (d.get('completions', key)) d.put('completions', key, { deleted: true });
     if (!t.parentId && d.get('sections', t.sectionId ?? '')?.marksDone) {
       const open = d.all('sections').filter((x) => x.projectId === t.projectId && !x.marksDone).sort(byOrder)[0];
       move(d, ctx, t.id, { sectionId: open?.id ?? null });
@@ -186,6 +221,7 @@ export function move(d: Draft, ctx: Ctx, id: string, to: Destination) {
     parentId = null;
   }
   if (parentId && (parentId === id || descendants(d, id).some((t) => t.id === parentId))) return;
+  if (parentId !== task.parentId && !task.completedAt) reopenAbove(d, ctx, parentId);
   const parent = parentId ? d.get('tasks', parentId) : undefined;
   const projectId = parent?.projectId ?? to.projectId ?? task.projectId;
   const sectionId = parent ? parent.sectionId

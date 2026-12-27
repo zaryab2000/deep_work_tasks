@@ -25,27 +25,48 @@ window.addEventListener('keydown', (e) => {
   }
 }, true);
 
+/** Open dialogs and menus, the newest last. Tab stays inside the newest. */
+const layers: HTMLElement[] = [];
+const FOCUSABLE = 'button, input, select, textarea, a[href], [tabindex]';
+
+window.addEventListener('keydown', (e) => {
+  const top = layers[layers.length - 1];
+  if (e.key !== 'Tab' || !top || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const items = [...top.querySelectorAll<HTMLElement>(FOCUSABLE)]
+    .filter((x) => x.tabIndex >= 0 && !x.matches(':disabled') && x.getClientRects().length);
+  if (!items.length) return top.focus();
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const next = at < 0 ? (e.shiftKey ? items.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + items.length) % items.length;
+  items[next].focus();
+}, true);
+
+/** Makes `ref` the top focus layer and, when it closes, returns focus to where it was. */
+function useFocusLayer(ref: React.RefObject<HTMLDivElement | null>) {
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => {
+    const layer = ref.current!;
+    const now = document.activeElement as HTMLElement | null;
+    const back = [now, opener].find((x) => x && x !== document.body && x.isConnected && !layer.contains(x));
+    layers.push(layer);
+    if (!layer.contains(now)) layer.focus({ preventScroll: true });
+    return () => {
+      layers.splice(layers.lastIndexOf(layer), 1);
+      // Leave focus alone if it has already moved somewhere else on purpose.
+      const at = document.activeElement;
+      if (back?.isConnected && (!at || at === document.body || layer.contains(at))) back.focus({ preventScroll: true });
+    };
+  }, []);
+}
+
 export function Modal({ label, onClose, large, children }: { label: string; onClose: () => void; large?: boolean; children: ReactNode }) {
   useEscape(onClose);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
-    return () => before?.focus?.();
-  }, []);
+  useFocusLayer(ref);
   return createPortal(
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} tabIndex={-1} className={`dialog ${large ? 'large' : ''}`} role="dialog" aria-modal="true" aria-label={label}
-        onKeyDown={(e) => {
-          if (e.key !== 'Tab') return; // keep focus inside the dialog
-          const items = [...ref.current!.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href]')].filter((x) => !x.hasAttribute('disabled'));
-          if (!items.length) return;
-          const edge = e.shiftKey ? items[0] : items[items.length - 1];
-          if (document.activeElement === edge) {
-            e.preventDefault();
-            (e.shiftKey ? items[items.length - 1] : items[0]).focus();
-          }
-        }}>
+      <div ref={ref} tabIndex={-1} className={`dialog ${large ? 'large' : ''}`} role="dialog" aria-modal="true" aria-label={label}>
         {children}
       </div>
     </div>,
@@ -59,6 +80,7 @@ export function Popover({ anchor, onClose, children }: { anchor: DOMRect; onClos
   useEscape(onClose);
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: anchor.left, top: anchor.bottom + 4 });
+  useFocusLayer(ref);
   useLayoutEffect(() => {
     const { width, height } = ref.current!.getBoundingClientRect();
     setPos({
@@ -69,7 +91,7 @@ export function Popover({ anchor, onClose, children }: { anchor: DOMRect; onClos
   return createPortal(
     <>
       <div style={{ position: 'fixed', inset: 0, zIndex: 55 }} onClick={(e) => { e.stopPropagation(); onClose(); }} />
-      <div ref={ref} className="menu" style={pos} onClick={(e) => e.stopPropagation()}>{children}</div>
+      <div ref={ref} tabIndex={-1} className="menu" style={pos} onClick={(e) => e.stopPropagation()}>{children}</div>
     </>,
     document.body,
   );

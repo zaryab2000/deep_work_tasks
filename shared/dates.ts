@@ -65,7 +65,9 @@ export function recurrenceText(r: Recurrence): string {
   return r.every === 1 ? `${bang} ${r.unit}` : `${bang} ${r.every} ${r.unit}s`;
 }
 
-function step(day: string, r: Recurrence): string {
+function step(day: string, rule: Recurrence): string {
+  // A broken rule must still move forward, or finding the next date would never end.
+  const r = { ...rule, every: Math.max(1, Math.floor(rule.every) || 1) };
   if (r.unit === 'day') return addDays(day, r.every);
   if (r.unit === 'month') return addMonths(day, r.every);
   if (r.unit === 'year') return addMonths(day, r.every * 12);
