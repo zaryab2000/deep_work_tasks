@@ -10,6 +10,8 @@ dist/
 *.key
 *.sqlite
 *.db
+# database dumps (the schema in migrations/ is committed)
+/*.sql
 # personal exports and backups
 *.csv
 deep-work-backup*.json

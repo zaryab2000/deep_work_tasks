@@ -115,7 +115,7 @@
 .main { flex: 1; min-width: 0; overflow: auto; }
 .page { max-width: 800px; margin: 0 auto; padding: 28px 24px 120px; }
 .page.wide { max-width: none; }
-.tabbar, .only-mobile { display: none; }
+.tabbar, .only-mobile, .mobile-now { display: none; }
 
 .overlay { position: fixed; inset: 0; z-index: 40; background: rgb(5 8 20 / .6); display: flex; justify-content: center; align-items: flex-start; padding: 8vh 16px 16px; }
 .dialog { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; width: 100%; max-width: 560px; max-height: 84vh; overflow: auto; box-shadow: 0 24px 64px rgb(0 0 0 / .4); }
@@ -135,6 +135,7 @@
 @media (max-width: 767px) {
   .sidebar { display: none; }
   .only-mobile { display: inline-grid; }
+  .mobile-now { display: block; padding: 8px 12px 0; }
   .only-desktop { display: none !important; }
   .page { padding: calc(14px + env(safe-area-inset-top)) 14px calc(110px + env(safe-area-inset-bottom)); }
   h1 { font-size: 25px; }

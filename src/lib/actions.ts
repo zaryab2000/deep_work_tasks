@@ -26,10 +26,18 @@ export function deleteTask(id: string) {
 
 export const copyTask = (id: string) => act('Task duplicated', (d, c) => duplicateTask(d, c, id));
 
-export function addTasks(text: string, defaults: Partial<Task>, position: 'top' | 'bottom' = 'bottom', extra?: Partial<Task>) {
+/** `insist` plans a task for today even though its own date is later. */
+export function addTasks(text: string, defaults: Partial<Task>, position: 'top' | 'bottom' = 'bottom', extra?: Partial<Task>, insist = false) {
   const ids = act('', (d, c) => {
     const added = addFromText(d, c, text, defaults, position);
-    if (extra) added.forEach((id) => updateTask(d, c, id, extra));
+    if (extra) {
+      added.forEach((id) => {
+        // Typing "tomorrow" while looking at Today should not put the task in today's plan.
+        const due = d.get('tasks', id)?.due;
+        if (!insist && extra.plannedFor && due && due > extra.plannedFor) return;
+        updateTask(d, c, id, extra);
+      });
+    }
     return added;
   });
   if (ids.length) notify(ids.length === 1 ? 'Task added' : `${ids.length} tasks added`, true);

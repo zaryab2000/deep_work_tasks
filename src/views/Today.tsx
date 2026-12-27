@@ -100,7 +100,7 @@ export function Today() {
       {due.length > 0 && (
         <section className="mt-8" aria-label="Due today">
           <h2 className="mb-1">Due today</h2>
-          {due.map((t) => <TaskRow key={t.id} task={t} showProject collapsible={false} />)}
+          {due.map((t) => <TaskRow key={t.id} task={t} showProject focusButton collapsible={false} />)}
         </section>
       )}
 

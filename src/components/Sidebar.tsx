@@ -15,14 +15,14 @@ import { projectTree } from './pickers';
 /** The running cycle, painted like Deep Cycle's popup. */
 export function NowCard() {
   const cycle = useCycle();
-  const [now, setNow] = useState(Date.now());
+  const [, tick] = useState(0);
   useEffect(() => {
     if (cycle.phase === 'idle') return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
   }, [cycle.phase]);
   if (!cycle.connected || cycle.phase === 'idle') return null;
-  const left = cycle.phase === 'paused' ? cycle.remainingMs : Math.max(0, cycle.endsAt - now);
+  const left = cycle.phase === 'paused' ? cycle.remainingMs : Math.max(0, cycle.endsAt - Date.now());
   const total = Math.ceil(left / 1000);
   const done = cycle.phase === 'break' ? 0 : Math.floor((cycle.plannedMin * 60_000 - left) / 60_000);
   return (

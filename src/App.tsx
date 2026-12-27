@@ -132,7 +132,7 @@ export function App() {
     <div className="shell">
       <Sidebar />
       <main className="main" tabIndex={-1}>
-        <div className="only-mobile !block px-3 pt-2"><NowCard /></div>
+        <div className="mobile-now"><NowCard /></div>
         {path[0] === 'capture' ? <Capture /> : <Page />}
       </main>
       <TabBar />

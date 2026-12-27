@@ -129,7 +129,7 @@ function Focus({ task }: { task: Task }) {
       </div>
       {(planned > 0 || spent > 0) && (
         <div className="mt-2 text-cobalt">
-          <Minutes total={Math.max(planned, spent)} done={spent} cols={Math.max(planned, spent) > 100 ? 20 : 10} />
+          <Minutes total={Math.max(planned, spent)} done={spent} cols={Math.max(planned, spent) > 50 ? 20 : 10} />
           <div className="text-sm text-soft mt-1.5">{duration(total.ms)} focused{planned > 0 && ` of ${duration(planned * 60_000)} planned`}</div>
         </div>
       )}

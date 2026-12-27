@@ -36,6 +36,7 @@ export const toEntity = <C extends Collection>(c: C, id: string, fields: Record<
 export function draft(base: Snapshot) {
   const patches: Patch[] = [];
   const own = new Map<string, Record<string, unknown>>();
+  const at = new Map<string, number>();
   const read = <C extends Collection>(c: C, id: string): Collections[C] | undefined => {
     const before = base.get(c, id);
     const mine = own.get(`${c}/${id}`);
@@ -54,7 +55,11 @@ export function draft(base: Snapshot) {
     put<C extends Collection>(c: C, id: string, f: Partial<Collections[C]>) {
       const key = `${c}/${id}`;
       own.set(key, { ...own.get(key), ...f });
-      patches.push({ c, id, f: f as Record<string, unknown> });
+      // One patch per record: an action writes under a single timestamp, so a second patch
+      // for the same field would tie with the first and be dropped.
+      const i = at.get(key);
+      if (i === undefined) at.set(key, patches.push({ c, id, f: { ...f } }) - 1);
+      else Object.assign(patches[i].f, f);
     },
   };
 }

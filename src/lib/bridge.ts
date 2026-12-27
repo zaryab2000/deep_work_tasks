@@ -1,6 +1,6 @@
 /** Talks to the Deep Cycle extension through its content script on this page. */
 import { useSyncExternalStore } from 'react';
-import { createTask, setDone } from '../../shared/ops';
+import { createTask, planTask, setDone } from '../../shared/ops';
 import { INBOX, type FocusSession, type Task } from '../../shared/types';
 import { act, notify, onWrite, snapshot, today } from '../store/store';
 import { enrichLinks } from './actions';
@@ -29,6 +29,8 @@ export function focusOn(task: Task) {
     notify('Deep Cycle is not connected in this browser. Settings shows how.');
     return;
   }
+  // What you focus on belongs in today's plan, so the day shows where the time went.
+  if (task.plannedFor !== today()) act(null, (d, c) => planTask(d, c, task.id, c.today));
   const doneCycles = snapshot.all('sessions').filter((s) => s.taskId === task.id && s.full).length;
   send('focus', { taskId: task.id, title: plainTitle(task.title), cycles: Math.max(1, task.estimate - doneCycles) });
 }

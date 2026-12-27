@@ -136,7 +136,7 @@ export function Settings() {
 
       <section className={section}>
         <h2 className="mb-2">Claude</h2>
-        <p className="text-soft">After deployment, add <code className="text-ink break-all">{location.origin}/mcp</code> as a custom connector: choose API key, sent as a Bearer token, and paste your Claude key. Claude can read, add, edit and complete tasks. It cannot delete. Steps are in DEPLOY.md.</p>
+        <p className="text-soft">After deployment, add <code className="text-ink break-all">{location.origin}/mcp</code> as a custom connector. Choose no sign-in, then under Request headers add <code className="text-ink">authorization</code> with the value <code className="text-ink">Bearer</code>, a space, and your Claude key. Claude can read, add, edit and complete tasks. It cannot delete. Steps are in DEPLOY.md.</p>
       </section>
 
       <section className={section}>

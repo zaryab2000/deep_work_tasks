@@ -124,12 +124,7 @@ export function act<T>(label: string | null, fn: (d: Draft, c: Ctx) => T): T {
 export function undo() {
   const last = undoStack.pop();
   if (!last) return notify('Nothing to undo');
-  // Apply in order, so the oldest value of a field written twice wins.
-  const d = draft(snapshot);
-  for (const p of last.patches) d.put(p.c, p.id, p.f as never);
-  const merged = new Map<string, Patch>();
-  for (const p of d.patches) merged.set(`${p.c}/${p.id}`, { ...p, f: { ...merged.get(`${p.c}/${p.id}`)?.f, ...p.f } });
-  commit([...merged.values()]);
+  commit(last.patches);
   notify('Undone');
 }
 

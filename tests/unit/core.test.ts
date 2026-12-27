@@ -64,6 +64,13 @@ describe('merge', () => {
 });
 
 describe('tasks', () => {
+  it('sends one patch per record, so a later write in the same action is not lost to a timestamp tie', () => {
+    const d = draft(memory());
+    const id = createTask(d, ctx, { title: 'Plan me' });
+    d.put('tasks', id, { plannedFor: ctx.today });
+    expect(d.patches).toHaveLength(1);
+    expect(d.patches[0].f.plannedFor).toBe(ctx.today);
+  });
   it('adds a pasted outline as a tree', () => {
     const db = memory();
     const ids = db.run((d) => addFromText(d, ctx, 'Parent p1\n  Child\n    Grandchild @x\nSecond'));

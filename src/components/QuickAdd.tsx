@@ -21,7 +21,7 @@ function Form({ initial }: { initial: Partial<Task> }) {
   const [place, setPlace] = useState(`${initial.projectId ?? INBOX}|${initial.sectionId ?? ''}`);
   const [priority, setPriority] = useState<Priority>(initial.priority ?? 4);
   const [due, setDue] = useState(initial.due ?? '');
-  const [plan, setPlan] = useState(initial.plannedFor === today());
+  const [planChoice, setPlan] = useState<boolean | null>(null); // null: follow where you opened it from
   const [projectId, sectionId] = place.split('|');
   const defaults: Partial<Task> = { ...initial, projectId, sectionId: sectionId || null, priority, due: due || null, description: description.trim() };
   delete defaults.plannedFor;
@@ -29,12 +29,14 @@ function Form({ initial }: { initial: Partial<Task> }) {
     ? quickAdd(text, { today: today(), projects: [{ id: INBOX, name: 'Inbox' }, ...s.all('projects').filter((x) => !x.archived)], sections: s.all('sections'), currentProject: projectId })
     : null;
   const shownPlace = typed?.project || typed?.section ? `${typed.project ?? projectId}|${typed.section ?? ''}` : place;
+  const later = (typed?.due ?? due) > today();
+  const plan = planChoice ?? (initial.plannedFor === today() && !later);
   const close = () => setUi({ quickAdd: null });
   const parent = initial.parentId ? s.get('tasks', initial.parentId) : null;
 
   const submit = () => {
     if (!text.trim()) return;
-    addTasks(text, defaults, 'bottom', plan ? { plannedFor: today(), planOrder: Date.now() } : undefined);
+    addTasks(text, defaults, 'bottom', plan ? { plannedFor: today(), planOrder: Date.now() } : undefined, planChoice === true);
     close();
   };
 
